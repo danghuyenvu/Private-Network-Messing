@@ -6,7 +6,7 @@
 #include "arp.h"
 
 
-void print_mac(const unsigned char* mac, FILE* fd) {
+void print_mac(const u_char* mac, FILE* fd) {
     if (mac == nullptr) {
         std::cout << "MAC address is null." << std::endl;
         return;
@@ -42,7 +42,7 @@ int open_bpf_device(int option){
     return -1;
 }
 
-unsigned char *get_host_MAC(const char* if_name) {
+u_char *get_host_MAC(const char* if_name) {
     struct ifaddrs* addrs, *ptr;
     if (getifaddrs(&addrs) == -1) {
         perror("getifaddrs");
@@ -55,8 +55,8 @@ unsigned char *get_host_MAC(const char* if_name) {
             if (sdl->sdl_alen != 6) {
                 continue;
             }
-            unsigned char* addr = (unsigned char*)(LLADDR(sdl));
-            unsigned char* mac = new unsigned char[6];
+            u_char* addr = (u_char*)(LLADDR(sdl));
+            u_char* mac = new u_char[6];
             memcpy(mac, addr, 6);
             freeifaddrs(addrs);
             return mac;
@@ -66,10 +66,10 @@ unsigned char *get_host_MAC(const char* if_name) {
 }
 
 struct Frame* make_frame(
-    const unsigned char* dest_mac, 
-    const unsigned char* src_mac, 
+    const u_char* dest_mac, 
+    const u_char* src_mac, 
     uint16_t eth_type, 
-    const unsigned char* payload, 
+    const u_char* payload, 
     size_t payload_len
 ) {
     struct ether_header header;
@@ -78,7 +78,7 @@ struct Frame* make_frame(
     header.ether_type = htons(eth_type);
 
     size_t frame_len = sizeof(header) + payload_len;
-    unsigned char* frame = new unsigned char[frame_len];
+    u_char* frame = new u_char[frame_len];
     memcpy(frame, &header, sizeof(header));
     memcpy(frame + sizeof(header), payload, payload_len);
     return new Frame{frame, frame_len};
@@ -111,12 +111,12 @@ int get_host_and_subnet(const char* interface_name, uint32_t& subnet_mask, uint3
 }
 
 int send_arp(int fd, 
-    const unsigned char* dest_mac, 
-    const unsigned char* src_mac, 
+    const u_char* dest_mac, 
+    const u_char* src_mac, 
     uint16_t eth_type, 
     const ARP_Payload& arp_payload
 ) {
-    struct Frame* frame = make_frame(dest_mac, src_mac, eth_type, reinterpret_cast<const unsigned char*>(&arp_payload), sizeof(arp_payload));
+    struct Frame* frame = make_frame(dest_mac, src_mac, eth_type, reinterpret_cast<const u_char*>(&arp_payload), sizeof(arp_payload));
     ssize_t bytes_written = write(fd, frame->data, frame->length);
     if (bytes_written < 0) {
         perror("write");
@@ -155,16 +155,6 @@ int capture_arp_respond(void* args) {
     }
 
     //filter machine for ARP packets
-    struct bpf_program filter;
-    struct bpf_insn arp_filter[] = {
-        { BPF_LD | BPF_H | BPF_ABS, 0, 0, 12 },
-        { BPF_JMP | BPF_JEQ | BPF_K, 4, 0, 0x0806 },
-        { BPF_JMP | BPF_JEQ | BPF_K, 0, 2, 0x8100 },
-        { BPF_LD | BPF_H | BPF_ABS, 0, 0, 16 },
-        { BPF_JMP | BPF_JEQ | BPF_K, 1, 0, 0x0806 },
-        { BPF_RET | BPF_K, 0, 0, 0 }, 
-        { BPF_RET | BPF_K, 0, 0, 0x0000ffff },
-    };
     filter.bf_len = sizeof(arp_filter) / sizeof(arp_filter[0]);
     filter.bf_insns = arp_filter;
     if (ioctl(fd, BIOCSETF, &filter) < 0) {
@@ -176,28 +166,28 @@ int capture_arp_respond(void* args) {
     while ((bytesRead = read(fd, buffer, sizeof(buffer))) > 0) {
         bpf_hdr* bpfHeader = reinterpret_cast<bpf_hdr*>(buffer);
         ssize_t offset = bpfHeader->bh_hdrlen;
-        unsigned char* packetData = reinterpret_cast<unsigned char*>(buffer + offset);
+        u_char* packetData = reinterpret_cast<u_char*>(buffer + offset);
         ssize_t payload_offset = 14; //default payload offset without VLAN
-        if (static_cast<unsigned char>(packetData[12]) == 0x81 && static_cast<unsigned char>(packetData[13]) == 0x00) {
+        if (static_cast<u_char>(packetData[12]) == 0x81 && static_cast<u_char>(packetData[13]) == 0x00) {
             payload_offset = 18; //payload offset with VLAN tag
         }
         
-        unsigned char dst_mac[6];
-        unsigned char* host_mac = get_host_MAC(interface_name);
-        memcpy((unsigned char*)dst_mac, &packetData[0], 6);
+        u_char dst_mac[6];
+        u_char* host_mac = get_host_MAC(interface_name);
+        memcpy((u_char*)dst_mac, &packetData[0], 6);
         if (memcmp(dst_mac, host_mac, 6) != 0) {
             //Filter out packets not meant for this host (future TODO: can implement this straight in the bpf filter machine)
             goto endcondition_check;
         }
 
-        if (static_cast<unsigned char>(packetData[payload_offset + 7]) == 0x01) {
+        if (static_cast<u_char>(packetData[payload_offset + 7]) == 0x01) {
             //TODO: gonna be filtered out in bpf filter machine
             goto endcondition_check;
-        } else if (static_cast<unsigned char>(packetData[payload_offset + 7]) == 0x02) {
+        } else if (static_cast<u_char>(packetData[payload_offset + 7]) == 0x02) {
             //Mapping out the sender IP and MAC address
-            unsigned char sender_mac[6];
+            u_char sender_mac[6];
             memcpy(sender_mac, &packetData[payload_offset + 8], 6);
-            unsigned char sender_ip[4];
+            u_char sender_ip[4];
             memcpy(sender_ip, &packetData[payload_offset + 14], 4);
             uint32_t sender_ip_int = (static_cast<uint32_t>(sender_ip[0]) << 24) |
                                    (static_cast<uint32_t>(sender_ip[1]) << 16) |
@@ -278,14 +268,14 @@ void* send_worker(void *args) {
         exit(1);
     }
 
-    unsigned char* src_mac = get_host_MAC(interface);
+    u_char* src_mac = get_host_MAC(interface);
     if (src_mac == nullptr) {
         std::cerr << "Failed to get source MAC address." << std::endl;
         close(fd);
         return NULL;
     }
 
-    unsigned char dest_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff}; // Broadcast MAC
+    u_char dest_mac[6] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff}; // Broadcast MAC
 
     uint32_t subnet, host_ip;
     if (get_host_and_subnet(interface, subnet, host_ip) == -1) {
@@ -419,6 +409,10 @@ int host_discovery(run_option flags) {
     return 0;
 }
 
+int icmp_sweep(){
+    
+}
+
 /*------------------------------------------------------------------------------------------------------------------------*/
 
 int main(int argc, char* argv[]) {
@@ -478,6 +472,7 @@ int main(int argc, char* argv[]) {
     }
     
     // Print ARP table
+    printf("Discovered %d hosts on the network:\n", arp_table.size);
     ARP_Entries* current = arp_table.head;
     while (current != nullptr) {
         print_mac(current->mac);
